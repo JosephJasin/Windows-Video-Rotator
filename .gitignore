@@ -1,0 +1,7 @@
+# Personal settings
+config.json
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
