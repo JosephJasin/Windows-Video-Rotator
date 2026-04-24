@@ -104,7 +104,7 @@ VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".wmv", ".m4v", ".webm"}
 EXTRACT_W, EXTRACT_H = 320, 180
 THUMB_DEFAULT = 140
 THUMB_MIN     = 80
-THUMB_MAX     = 700
+THUMB_MAX     = 1000
 THUMB_STEP    = 20
 
 
@@ -153,14 +153,55 @@ def _fmt_size(path: str) -> str:
         return ""
 
 
+THEMES = {
+    "light": {
+        "bg":         "#f3f3f3",
+        "fg":         "#1a1a1a",
+        "fg2":        "#777",
+        "canvas_bg":  "white",
+        "row_even":   "white",
+        "row_odd":    "#f6f6f6",
+        "row_fg":     "#1a1a1a",
+        "row_fg_sel": "white",
+        "ph":         "#e0e0e0",
+        "ph_sel":     "#c2dcf0",
+        "ph_text":    "#bbb",
+        "sep":        "#e0e0e0",
+        "border":     "#d0d0d0",
+        "size_fg":    "#999",
+        "size_fg_sel":"#aec6e8",
+        "ttk":        "vista",
+    },
+    "dark": {
+        "bg":         "#1e1e1e",
+        "fg":         "#e0e0e0",
+        "fg2":        "#aaa",
+        "canvas_bg":  "#252525",
+        "row_even":   "#252525",
+        "row_odd":    "#2d2d2d",
+        "row_fg":     "#e0e0e0",
+        "row_fg_sel": "white",
+        "ph":         "#3a3a3a",
+        "ph_sel":     "#1a4a7a",
+        "ph_text":    "#666",
+        "sep":        "#3a3a3a",
+        "border":     "#444",
+        "size_fg":    "#777",
+        "size_fg_sel":"#aec6e8",
+        "ttk":        "clam",
+    },
+}
+
+
 # ── Scrollable thumbnail list ─────────────────────────────────────────────────
 
 class ThumbnailList(tk.Frame):
-    def __init__(self, parent, on_select, on_open=None, thumb_w: int = THUMB_DEFAULT, **kw):
+    def __init__(self, parent, on_select, on_open=None,
+                 thumb_w: int = THUMB_DEFAULT, theme: dict = THEMES["light"], **kw):
         super().__init__(parent, **kw)
         self.on_select = on_select
         self.on_open   = on_open
-        # each item: (name, path, pil_image | None, photo | None)
+        self.theme     = theme
         self._items: list[tuple[str, str, object | None, object | None]] = []
         self._sel    = -1
         self._photos: list = []
@@ -168,8 +209,8 @@ class ThumbnailList(tk.Frame):
         self.thumb_h = int(thumb_w * 9 / 16)
         self.row_h   = self.thumb_h + 10
 
-        self.canvas = tk.Canvas(self, bg="white", highlightthickness=1,
-                                highlightbackground="#d0d0d0")
+        self.canvas = tk.Canvas(self, bg=theme["canvas_bg"], highlightthickness=1,
+                                highlightbackground=theme["border"])
         sb = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=sb.set)
         sb.pack(side=tk.RIGHT, fill=tk.Y)
@@ -215,6 +256,25 @@ class ThumbnailList(tk.Frame):
             self._items[idx] = (n, p, _fmt_size(p), pil_img, photo)
             self._draw_row(idx)
 
+    def select_offset(self, delta: int) -> str | None:
+        """Move selection by delta steps, scroll into view, return new path or None."""
+        if not self._items:
+            return None
+        self._sel = max(0, min(len(self._items) - 1,
+                               (self._sel if self._sel >= 0 else -1) + delta))
+        self._redraw()
+        # Scroll so the selected row is visible
+        total = len(self._items) * self.row_h
+        top   = self._sel * self.row_h
+        self.canvas.yview_moveto(top / total)
+        return self._items[self._sel][1]
+
+    def set_theme(self, theme: dict):
+        self.theme = theme
+        self.canvas.configure(bg=theme["canvas_bg"],
+                              highlightbackground=theme["border"])
+        self._redraw()
+
     def get_selected(self) -> str | None:
         return self._items[self._sel][1] if 0 <= self._sel < len(self._items) else None
 
@@ -232,21 +292,22 @@ class ThumbnailList(tk.Frame):
         self.canvas.configure(scrollregion=(0, 0, self._canvas_width(), total))
 
     def _draw_row(self, i: int):
+        t   = self.theme
         w   = self._canvas_width()
         y0  = i * self.row_h
         yc  = y0 + self.row_h // 2
         sel = (i == self._sel)
 
-        bg  = "#0078d4" if sel else ("white" if i % 2 == 0 else "#f6f6f6")
-        fg  = "white"   if sel else "#1a1a1a"
-        ph  = "#c2dcf0" if sel else "#e0e0e0"
+        bg  = "#0078d4" if sel else (t["row_even"] if i % 2 == 0 else t["row_odd"])
+        fg  = t["row_fg_sel"] if sel else t["row_fg"]
+        ph  = t["ph_sel"]     if sel else t["ph"]
         tag = f"r{i}"
         self.canvas.delete(tag)
 
         self.canvas.create_rectangle(0, y0, w, y0 + self.row_h,
                                      fill=bg, outline="", tags=tag)
         self.canvas.create_line(0, y0 + self.row_h - 1, w, y0 + self.row_h - 1,
-                                fill="#e0e0e0", tags=tag)
+                                fill=t["sep"], tags=tag)
 
         tx = 8
         name, _, sz, _, photo = self._items[i]
@@ -256,14 +317,14 @@ class ThumbnailList(tk.Frame):
             self.canvas.create_rectangle(tx, y0 + 5, tx + self.thumb_w, y0 + self.row_h - 5,
                                          fill=ph, outline="", tags=tag)
             self.canvas.create_text(tx + self.thumb_w // 2, yc,
-                                    text="…", fill="#bbb",
+                                    text="…", fill=t["ph_text"],
                                     font=("Segoe UI", 16), tags=tag)
 
         text_x = tx + self.thumb_w + 14
         self.canvas.create_text(text_x, yc - 9, text=name, anchor=tk.W,
                                 fill=fg, font=("Segoe UI", 10), tags=tag)
         self.canvas.create_text(text_x, yc + 9, text=sz, anchor=tk.W,
-                                fill="#aec6e8" if sel else "#999",
+                                fill=t["size_fg_sel"] if sel else t["size_fg"],
                                 font=("Segoe UI", 8), tags=tag)
 
     def _on_click(self, event):
@@ -294,12 +355,9 @@ class App:
         self.folder_path:   str | None = None
         self.selected_path: str | None = None
         self.processing = False
-
-        style = ttk.Style()
-        style.theme_use("vista")
-        style.configure("TButton", font=("Segoe UI", 10))
-        style.configure("TLabel",  font=("Segoe UI", 10), background="#f3f3f3")
-        style.configure("TFrame",  background="#f3f3f3")
+        self._dark  = False
+        self._theme = THEMES["light"]
+        self.style  = ttk.Style()
 
         self._build_ui()
 
@@ -315,11 +373,13 @@ class App:
         self._size_lbl.configure(text=f"{saved_zoom}px")
         self.thumb_list.set_thumb_size(saved_zoom)
 
+        self._apply_theme("dark" if cfg.get("dark_mode") else "light")
+
         last = cfg.get("last_folder")
         if last and os.path.isdir(last):
             self.folder_path = last
             short = last if len(last) <= 58 else "…" + last[-56:]
-            self.folder_lbl.configure(text=short, fg="#1a1a1a")
+            self.folder_lbl.configure(text=short, fg=self._theme["fg"])
             self._load_folder()
 
     # ── UI ────────────────────────────────────────────────────────────────────
@@ -330,6 +390,11 @@ class App:
         bar.pack_propagate(False)
         tk.Label(bar, text="Video Rotator", font=("Segoe UI", 14, "bold"),
                  bg="#0078d4", fg="white").pack(side=tk.LEFT, padx=16, pady=10)
+        self._theme_btn = tk.Button(bar, text="Dark Mode", font=("Segoe UI", 9),
+                                    bg="#0078d4", fg="white", relief=tk.FLAT,
+                                    activebackground="#005a9e", activeforeground="white",
+                                    cursor="hand2", command=self._toggle_theme)
+        self._theme_btn.pack(side=tk.RIGHT, padx=12)
 
         top = ttk.Frame(self.root)
         top.pack(fill=tk.X, padx=16, pady=10)
@@ -364,10 +429,15 @@ class App:
         self.root.bind("<Control-equal>",  lambda e: self._zoom(+THUMB_STEP))
         self.root.bind("<Control-plus>",   lambda e: self._zoom(+THUMB_STEP))
         self.root.bind("<Control-minus>",  lambda e: self._zoom(-THUMB_STEP))
+        self.root.bind("<Up>",    lambda e: self._navigate(-1))
+        self.root.bind("<Left>",  lambda e: self._navigate(-1))
+        self.root.bind("<Down>",  lambda e: self._navigate(+1))
+        self.root.bind("<Right>", lambda e: self._navigate(+1))
 
         self.thumb_list = ThumbnailList(self.root, on_select=self._on_select,
                                         on_open=self._open_video,
-                                        thumb_w=THUMB_DEFAULT, bg="#f3f3f3")
+                                        thumb_w=THUMB_DEFAULT,
+                                        theme=THEMES["light"], bg="#f3f3f3")
         self.thumb_list.pack(fill=tk.BOTH, expand=True, padx=16)
 
         btn_row = ttk.Frame(self.root)
@@ -395,7 +465,7 @@ class App:
         if folder:
             self.folder_path = folder
             short = folder if len(folder) <= 58 else "…" + folder[-56:]
-            self.folder_lbl.configure(text=short, fg="#1a1a1a")
+            self.folder_lbl.configure(text=short, fg=self._theme["fg"])
             save_config({"last_folder": folder})
             self._load_folder()
 
@@ -448,6 +518,54 @@ class App:
             pass
 
     # ── Selection & rotation ──────────────────────────────────────────────────
+
+    def _toggle_theme(self):
+        self._apply_theme("light" if self._dark else "dark")
+        save_config({"dark_mode": self._dark})
+
+    def _apply_theme(self, mode: str):
+        t = THEMES[mode]
+        self._theme = t
+        self._dark  = (mode == "dark")
+
+        # ttk style
+        self.style.theme_use(t["ttk"])
+        self.style.configure("TButton", font=("Segoe UI", 10))
+        if mode == "dark":
+            self.style.configure("TButton",      background="#3a3a3a", foreground="#e0e0e0",
+                                 bordercolor="#555", focuscolor="none")
+            self.style.map("TButton",            background=[("active", "#4a4a4a")])
+            self.style.configure("TFrame",       background=t["bg"])
+            self.style.configure("TLabel",       background=t["bg"], foreground=t["fg"])
+            self.style.configure("TScale",       background=t["bg"], troughcolor="#3a3a3a")
+            self.style.configure("TProgressbar", troughcolor="#3a3a3a", background="#0078d4")
+            self.style.configure("Vertical.TScrollbar",
+                                 background="#3a3a3a", troughcolor="#252525",
+                                 arrowcolor="#aaa", bordercolor=t["bg"])
+        else:
+            self.style.configure("TFrame", background=t["bg"])
+            self.style.configure("TLabel", background=t["bg"], foreground=t["fg"])
+
+        bg, fg, fg2 = t["bg"], t["fg"], t["fg2"]
+
+        # Root and static widgets
+        self.root.configure(bg=bg)
+
+        for w in (self.folder_lbl, self.status_lbl, self._size_lbl):
+            w.configure(bg=bg, fg=fg2)
+        self.folder_lbl.configure(fg=fg)
+
+        # Toggle button label
+        self._theme_btn.configure(text="Light Mode" if self._dark else "Dark Mode")
+
+        # Thumbnail list
+        self.thumb_list.configure(bg=bg)
+        self.thumb_list.set_theme(t)
+
+    def _navigate(self, delta: int):
+        path = self.thumb_list.select_offset(delta)
+        if path:
+            self._on_select(path)
 
     def _on_select(self, path: str):
         self.selected_path = path
